@@ -144,3 +144,99 @@ def ridge_cap(mb, p0, p1, z, w=0.16, h=0.035, mi=0):
              ((p1 + o * w * 0.3).x, (p1 + o * w * 0.3).y, z), ((p0 + o * w * 0.3).x, (p0 + o * w * 0.3).y, z),
              ((p0 - o * w * 0.3).x, (p0 - o * w * 0.3).y, z + h), ((p1 - o * w * 0.3).x, (p1 - o * w * 0.3).y, z + h),
              ((p1 + o * w * 0.3).x, (p1 + o * w * 0.3).y, z + h), ((p0 + o * w * 0.3).x, (p0 + o * w * 0.3).y, z + h)], mi)
+
+
+# ---------------------------------------------------------------- concrete / clay S-tile roofs as geometry
+def _poly_span(poly, v):
+    """(u0, u1) where the horizontal line v crosses a convex polygon in (u, v), or None."""
+    xs = []
+    n = len(poly)
+    for i in range(n):
+        (u0, v0), (u1, v1) = poly[i], poly[(i + 1) % n]
+        if (v0 - v) * (v1 - v) <= 0 and v0 != v1:
+            xs.append(u0 + (v - v0) / (v1 - v0) * (u1 - u0))
+    return (min(xs), max(xs)) if len(xs) >= 2 else None
+
+
+def tile_slope(name, mats, eave_pt, eave_dir, up_dir, pitch, plan_pts, width=0.30, exposure=0.33, amp=0.034,
+               butt=0.028, seg=10, thick=0.06, coll='House', edge_inset=0.0):
+    """A roof slope covered with S-profile tiles built as geometry (for Mediterranean / Spanish roofs), in the same
+    local frame as `slope()`: local X along the eave, Y up the slope, Z out of the roof.  Each course is a strip whose
+    cross-section is one S wave per `width` (a high round cap and a low pan, `amp` = half the cap-to-pan height); its
+    butt stands `butt` proud of the course below, so every course casts a shadow line.  Courses are trimmed to the
+    polygon span at their butt and head (hips step, and a hip cap covers the steps).  Slot 0 = tiles, slot 1 = the
+    underlayment slab (mats[1] if given).  The tiles' object space (the slope frame) lets a material vary per tile
+    with a brick lattice of `width` x `exposure`."""
+    u, v = slope_frame(eave_dir, up_dir, pitch)
+    k = math.hypot(1.0, pitch)
+    uh = Vector((u[0], u[1]))
+    vh = Vector((up_dir[0], up_dir[1])).normalized()
+    poly = []
+    for (x, y) in plan_pts:
+        d = Vector((x - eave_pt[0], y - eave_pt[1]))
+        poly.append((d.dot(uh), d.dot(vh) * k))
+    area = sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))
+    if area < 0:
+        poly.reverse()
+    vmin, vmax = min(p[1] for p in poly), max(p[1] for p in poly)
+    mb = MB()
+    mb.prism(poly, -thick, -0.002, mi=1)                   # underlayment / deck: nothing shows through the tile gaps
+    step = width / seg
+
+    def prof(uu):
+        # S-tile section: a rounded cap over ~40 % of the width, a flatter pan elsewhere
+        ph = (uu / width) % 1.0
+        return amp * (math.sin(2 * math.pi * ph) + 0.25 * math.sin(4 * math.pi * ph - 0.6)) + amp
+    vb = vmin
+    while vb < vmax - 0.05:
+        vt = min(vb + exposure + 0.06, vmax)               # each course runs up under the next one's butt
+        s0, s1 = _poly_span(poly, vb + 1e-4), _poly_span(poly, min(vt, vmax) - 1e-4)
+        if s0 and s1:
+            a0, a1 = max(s0[0], s1[0]) + edge_inset, min(s0[1], s1[1]) - edge_inset
+            if a1 - a0 > step:
+                n = max(2, int((a1 - a0) / step))
+                us = [a0 + (a1 - a0) * i / n for i in range(n + 1)]
+                top = []
+                for uu in us:                              # butt row (lifted) and head row (on the deck)
+                    z = prof(uu)
+                    top.append(((uu, vb, z + butt), (uu, vt, z * 0.35 + 0.004)))
+                for i in range(n):
+                    (b0, h0), (b1, h1) = top[i], top[i + 1]
+                    mb.quad(b0, b1, h1, h0, 0)                              # tile top
+                    mb.quad((b0[0], vb, 0.0), (b1[0], vb, 0.0), b1, b0, 0)  # butt face
+                l0, r0 = top[0], top[-1]                                     # end caps
+                mb.quad((l0[0][0], vb, 0.0), l0[0], l0[1], (l0[1][0], vt, 0.0), 0)
+                mb.quad((r0[0][0], vt, 0.0), r0[1], r0[0], (r0[0][0], vb, 0.0), 0)
+        vb += exposure
+    ob = mb.build(name, mats, coll)
+    M = Matrix.Identity(4)
+    n_ = u.cross(v).normalized()
+    for i in range(3):
+        M[i][0], M[i][1], M[i][2], M[i][3] = u[i], v[i], n_[i], eave_pt[i]
+    ob.matrix_world = M
+    return ob
+
+
+def barrel_cap(mb, p0, p1, r=0.11, seg=10, mi=0, lift=0.03):
+    """Half-round ridge / hip cap tiles from p0 to p1 (world points on the roof line): a half cylinder of radius r."""
+    a, b = Vector(p0), Vector(p1)
+    ax = (b - a)
+    L = ax.length
+    if L < 1e-6:
+        return
+    t = ax / L
+    up = Vector((0, 0, 1))
+    side = t.cross(up)
+    if side.length < 1e-6:
+        side = Vector((1, 0, 0))
+    side.normalize()
+    nrm = side.cross(t).normalized()
+    if nrm.z < 0:
+        nrm = -nrm
+    ring = []
+    for i in range(seg + 1):
+        th = math.pi * i / seg
+        ring.append(side * (r * math.cos(th)) + nrm * (r * math.sin(th) + lift))
+    for i in range(seg):
+        q0, q1 = ring[i], ring[i + 1]
+        mb.quad(tuple(a + q0), tuple(b + q0), tuple(b + q1), tuple(a + q1), mi)

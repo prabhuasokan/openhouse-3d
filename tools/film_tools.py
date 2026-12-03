@@ -17,7 +17,7 @@ if "--house" in argv:
 if not house:
     sys.exit("film_tools.py: --house <name> (or env HOUSE) is required")
 H = houses.load(house)
-filmkit.configure(houses.path(house, "output", "film"))
+filmkit.configure(os.environ.get("HOUSE_FILM_DIR") or houses.path(house, "output", "film"))   # the same dir run.py reads
 shots = list(getattr(H, "SHOTS", []))
 by_name = dict(getattr(H, "BY_NAME", {s['name']: s for s in shots}))
 

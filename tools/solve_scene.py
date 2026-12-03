@@ -7,7 +7,8 @@ Input JSON:
   {"unknowns": {"gd_x0": 0.75, "y_up": 1.5, ...},            initial values
    "priors":   {"gd_x0": [0.75, 0.3], ...},                  optional (mean, sigma in metres) soft constraints
    "photos": {"02": {"size": [1536, 970], "model": "level",
-                     "init": {"loc": [..], "yaw": 12, "lens": 24}, "points": [...]}, ...}}
+                     "init": {"loc": [..], "yaw": 12, "lens": 24}, "points": [...],
+                     "fix_cam": {"shift_x": 0.0}}, ...}}                optional: hold camera parameters
   python tools/solve_scene.py houses/stanford/cams/aerials.json [--json cams_solution.json]
 Prints the solved unknowns with an approximate standard error, each camera (CAMS entry + CAM_SHIFT) and the
 per-point residuals.  Unknowns with large errors are not determined by the photos: keep their plan values.
@@ -22,6 +23,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from solve_camera import project, as_cam          # noqa: E402
+
+
+CAM_KEYS = {'level': ['x', 'y', 'z', 'yaw', 'lens', 'shift_x', 'shift_y'],
+            'aspect': ['x', 'y', 'z', 'yaw', 'lens', 'shift_x', 'shift_y', 'aspect'],
+            'roll': ['x', 'y', 'z', 'yaw', 'pitch', 'lens', 'roll'],
+            'free': ['x', 'y', 'z', 'yaw', 'pitch', 'lens']}
 
 
 def _compile(expr, names):
@@ -46,7 +53,12 @@ def build(cfg):
         else:
             c = [*ini['loc'], ini.get('yaw', 0.0), ini.get('pitch', 0.0), ini.get('lens', 24.0)]
         pts = [(p[0], p[1], [_compile(e, names) for e in p[2:5]], p[5] if len(p) > 5 else '') for p in ph['points']]
-        photos.append(dict(key=key, model=model, size=ph['size'], n=len(c), pts=pts, w=ph.get('weight', 1.0)))
+        keys = CAM_KEYS.get(model, CAM_KEYS['free'])
+        fix = {}
+        for kname, val in ph.get('fix_cam', {}).items():         # hold camera parameters, e.g. {"shift_x": 0.0}
+            fix[keys.index(kname)] = float(val)
+            c[keys.index(kname)] = float(val)
+        photos.append(dict(key=key, model=model, size=ph['size'], n=len(c), pts=pts, w=ph.get('weight', 1.0), fix=fix))
         cam0.extend(c)
     return names, u0, photos, np.array(cam0, float)
 
@@ -72,7 +84,11 @@ def solve(cfg, iters=300, fixed=()):
     priors = cfg.get('priors', {})
     nu = len(names)
     x = np.concatenate([u0, c0])
-    free = [i for i in range(len(x)) if not (i < nu and names[i] in fixed)]
+    held, k = set(), nu
+    for ph in photos:
+        held.update(k + i for i in ph['fix'])
+        k += ph['n']
+    free = [i for i in range(len(x)) if not (i < nu and names[i] in fixed) and i not in held]
     lam = 1e-2
     r = residuals(x, names, photos, priors, nu)
     cost = r @ r
@@ -126,8 +142,7 @@ def main(argv=None):
     result = {'unknowns': {n: float(x[i]) for i, n in enumerate(names)}, 'cameras': {}}
     for ph in photos:
         cam = x[k:k + ph['n']]; k += ph['n']
-        keys = {'level': ['x', 'y', 'z', 'yaw', 'lens', 'shift_x', 'shift_y'], 'roll': ['x', 'y', 'z', 'yaw', 'pitch', 'lens', 'roll']}.get(
-            ph['model'], ['x', 'y', 'z', 'yaw', 'pitch', 'lens'])
+        keys = CAM_KEYS.get(ph['model'], CAM_KEYS['free'])
         sol = dict(zip(keys, cam.tolist()))
         loc, tgt, lens, shift = as_cam(sol, ph['model'])
         n = len(ph['pts'])

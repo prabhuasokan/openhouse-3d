@@ -1159,3 +1159,67 @@ def fan_pavers(name, centre=(0.0, 0.0), base=(0.28, 0.24, 0.21, 1), alt=(0.36, 0
     _set(b, "Roughness", rough); _set(b, "Specular IOR Level", 0.25)
     _bump(nt, b, _math(nt, 'ADD', _math(nt, 'SUBTRACT', 1.0, br.outputs["Fac"]), _math(nt, 'MULTIPLY', n, 0.2)), 0.5, 0.006)
     return m
+
+
+def stucco(name, base=(0.54, 0.44, 0.33, 1), mottle=0.10, sand=0.35, rough=0.92, scale=1.0):
+    """Sand-float (fine-sand) exterior stucco: a low-frequency mottling of the integral colour, a fine sand bump and
+    faint trowel undulation.  Object coordinates (the builders' meshes are in world space).  `scale` > 1 coarsens
+    everything (for distant context walls)."""
+    m, nt, b = _new(name)
+    obj = _coords(nt)
+    blot = _noise(nt, obj, scale=0.9 / scale, detail=4.0, rough=0.55)
+    col = _mixrgb(nt, _math(nt, 'MULTIPLY', _stretch(nt, blot), mottle), base,
+                  (base[0] * 0.82, base[1] * 0.82, base[2] * 0.84, 1))
+    fine = _noise(nt, obj, scale=160.0 / scale, detail=2.0, rough=0.6)
+    col = _mixrgb(nt, _math(nt, 'MULTIPLY', fine, 0.10), col, (base[0] * 1.10, base[1] * 1.10, base[2] * 1.08, 1))
+    nt.links.new(b.inputs["Base Color"], col)
+    _set(b, "Roughness", rough)
+    _set(b, "Specular IOR Level", 0.25)
+    trowel = _noise(nt, obj, scale=3.5 / scale, detail=3.0, rough=0.5)
+    h = _math(nt, 'ADD', _math(nt, 'MULTIPLY', fine, 1.0), _math(nt, 'MULTIPLY', trowel, 0.4))
+    _bump(nt, b, h, sand, 0.004)
+    return m
+
+
+def roof_tile(name, c1=(0.33, 0.12, 0.06, 1), c2=(0.45, 0.20, 0.10, 1), c3=(0.20, 0.08, 0.05, 1), width=0.30,
+              exposure=0.33, flash=0.35, rough=0.72, dirt=0.25):
+    """Concrete S-tile in a blended terracotta range, for `roofing.tile_slope` (object X along the eave, Y up the
+    slope): each tile (a `width` x `exposure` cell) takes its own shade from the c3 .. c2 range, `flash` darkens a
+    random share of tiles (a kiln-flash blend), grime settles toward each tile's butt."""
+    m, nt, b = _new(name)
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    obj = tc.outputs["Object"]
+    br = nt.nodes.new("ShaderNodeTexBrick")
+    br.offset = 0.0
+    br.inputs["Scale"].default_value = 1.0
+    br.inputs["Mortar Size"].default_value = 0.0
+    br.inputs["Brick Width"].default_value = width
+    br.inputs["Row Height"].default_value = exposure
+    br.inputs["Color1"].default_value = (0, 0, 0, 1)
+    br.inputs["Color2"].default_value = (1, 1, 1, 1)
+    nt.links.new(br.inputs["Vector"], obj)
+    s = nt.nodes.new("ShaderNodeSeparateColor"); nt.links.new(s.inputs["Color"], br.outputs["Color"])
+    r = s.outputs["Red"]
+    col = _ramp(nt, _math(nt, 'ADD', _math(nt, 'MULTIPLY', r, 0.5), 0.25), [(0.0, c3), (0.5, c1), (1.0, c2)])   # a narrow per-tile range
+    fl = nt.nodes.new("ShaderNodeTexBrick")
+    fl.offset = 0.0
+    fl.inputs["Scale"].default_value = 1.0
+    fl.inputs["Mortar Size"].default_value = 0.0
+    fl.inputs["Brick Width"].default_value = width
+    fl.inputs["Row Height"].default_value = exposure
+    v = nt.nodes.new("ShaderNodeVectorMath"); v.operation = 'ADD'; v.inputs[1].default_value = (0.0, 0.0, 5.0)
+    nt.links.new(v.inputs[0], obj); nt.links.new(fl.inputs["Vector"], v.outputs["Vector"])
+    fs = nt.nodes.new("ShaderNodeSeparateColor"); nt.links.new(fs.inputs["Color"], fl.outputs["Color"])
+    col = _mixrgb(nt, _math(nt, 'MULTIPLY', _math(nt, 'GREATER_THAN', fs.outputs["Red"], 1.0 - flash), 0.6), col,
+                  (0.10, 0.05, 0.035, 1))
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ"); nt.links.new(sep.inputs["Vector"], obj)
+    fy = _math(nt, 'FRACT', _math(nt, 'DIVIDE', sep.outputs["Y"], exposure))
+    grime = _math(nt, 'MULTIPLY', _math(nt, 'SUBTRACT', 1.0, _math(nt, 'MULTIPLY', fy, 3.0), clamp=True), dirt)
+    col = _mixrgb(nt, grime, col, (0.08, 0.07, 0.06, 1))
+    speck = _noise(nt, obj, scale=120.0, detail=2.0)
+    col = _mixrgb(nt, _math(nt, 'MULTIPLY', speck, 0.25), col, (1.2, 1.15, 1.1, 1), 'MULTIPLY')
+    nt.links.new(b.inputs["Base Color"], col)
+    _set(b, "Roughness", rough)
+    _set(b, "Specular IOR Level", 0.35)
+    _bump(nt, b, speck, 0.15, 0.003)
+    return m

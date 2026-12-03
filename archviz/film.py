@@ -299,6 +299,8 @@ def assemble(mp4_path, shots, titles_dir, crf='PERC_LOSSLESS', stills=(), music=
     ovl = _strips(ed)
 
     def overlay(png, a, b, fade=20, channel=ch_t):
+        if not os.path.isfile(png):                                   # a missing image would render as nothing
+            raise FileNotFoundError(f"title overlay missing: {png}")
         st = ovl.new_image(name=os.path.basename(png), filepath=png, channel=channel, frame_start=a)
         st.frame_final_duration = b - a + 1
         st.blend_type = 'ALPHA_OVER'
