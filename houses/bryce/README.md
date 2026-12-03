@@ -29,3 +29,11 @@ python -m archviz.production --scene houses/bryce/output/take.blend --out houses
 HOUSE_FILM_DIR="$PWD/houses/bryce/output/runs/take_v1" blender -b --python-exit-code 1 --python run.py -- \
   --house bryce --film take --film-encode --film-out "$PWD/houses/bryce/output/bryce_walkthrough.mp4"
 ```
+
+## Deliverables and housekeeping
+
+The accepted films (`bryce_walkthrough.mp4`, `bryce_walkthrough_v2.mp4`), the web moodboard model (`room.glb`,
+`room.json`), the moodboard snapshots and `plan.png` live in `output/final/` with `SHA256SUMS.txt`, and are published
+as the `bryce-v2` release of github.com/prabhuasokan/openhouse-3d (private). Render frames, shot `.blend` files and the
+cloud bundle were cleared on 2026-12-03; regenerate them with the build and `cloud/render_local.sh` (about 6.5 h on an
+M2 Max for v2), and the moodboard model with `export_web.py` (see its docstring).
